@@ -1,0 +1,80 @@
+-- ==========================================
+-- 1. TABLA DE PERFILES (PRODUCTORES/USUARIOS)
+-- ==========================================
+CREATE TABLE profiles (
+  id UUID REFERENCES auth.users ON DELETE CASCADE PRIMARY KEY,
+  username TEXT UNIQUE,
+  display_name TEXT,
+  bio TEXT,
+  avatar_url TEXT,
+  code_id TEXT UNIQUE,
+  paypal_email TEXT,
+  theme_color TEXT DEFAULT 'purple',
+  language TEXT DEFAULT 'es',
+  is_verified BOOLEAN DEFAULT false,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ==========================================
+-- 2. TABLA DE BEATS (EL CATÁLOGO)
+-- ==========================================
+CREATE TABLE beats (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  producer_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  producer_name TEXT,
+  title TEXT NOT NULL,
+  bpm INTEGER,
+  key TEXT,
+  style TEXT,
+  price NUMERIC(10, 2),
+  audio_url TEXT,
+  image_url TEXT,
+  tags TEXT[],
+  description TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ==========================================
+-- 3. HABILITAR SEGURIDAD DE FILAS (RLS)
+-- ==========================================
+ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE beats ENABLE ROW LEVEL SECURITY;
+
+-- ==========================================
+-- 4. POLÍTICAS PARA PERFILES
+-- ==========================================
+-- Cualquiera puede ver los perfiles
+CREATE POLICY "Perfiles públicos son visibles por todos" ON profiles FOR SELECT USING (true);
+-- Un usuario solo puede insertar su propio perfil
+CREATE POLICY "Usuarios pueden insertar su propio perfil" ON profiles FOR INSERT WITH CHECK (auth.uid() = id);
+-- Un usuario solo puede editar su propio perfil
+CREATE POLICY "Usuarios pueden actualizar su propio perfil" ON profiles FOR UPDATE USING (auth.uid() = id);
+
+-- ==========================================
+-- 5. POLÍTICAS PARA BEATS
+-- ==========================================
+-- Cualquiera puede ver los beats
+CREATE POLICY "Beats son visibles por todos" ON beats FOR SELECT USING (true);
+-- Solo usuarios autenticados pueden subir beats
+CREATE POLICY "Productores pueden subir sus beats" ON beats FOR INSERT WITH CHECK (auth.uid() = producer_id);
+-- Solo el dueño del beat puede actualizarlo
+CREATE POLICY "Productores pueden actualizar sus beats" ON beats FOR UPDATE USING (auth.uid() = producer_id);
+-- Solo el dueño del beat puede borrarlo
+CREATE POLICY "Productores pueden borrar sus beats" ON beats FOR DELETE USING (auth.uid() = producer_id);
+
+-- ==========================================
+-- 6. FUNCIÓN AUTOMÁTICA DE PERFIL (OPCIONAL)
+-- Crea un perfil básico cuando alguien se registra
+-- ==========================================
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS trigger AS $$
+BEGIN
+  INSERT INTO public.profiles (id, username, display_name, code_id)
+  VALUES (new.id, new.email, new.email, 'neo' || floor(random() * 1000000)::text);
+  RETURN new;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
